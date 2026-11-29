@@ -90,7 +90,7 @@ jobs:
           category: semgrep
 
       - name: Run Trivy filesystem vulnerability and misconfiguration scan
-        uses: aquasecurity/trivy-action@v0
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: fs
           scan-ref: .
@@ -159,7 +159,7 @@ jobs:
           output-file: sbom.spdx.json
 
       - name: Gate on Trivy container image vulnerabilities
-        uses: aquasecurity/trivy-action@v0
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: devsecops-demo:${{ github.sha }}
           format: table
