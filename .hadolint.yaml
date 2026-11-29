@@ -1,0 +1,6 @@
+failure-threshold: warning
+
+# Restrict base images to approved upstream registries.
+trustedRegistries:
+  - docker.io
+  - gcr.io

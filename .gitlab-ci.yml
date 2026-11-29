@@ -1,0 +1,172 @@
+stages:
+  - secret-and-lint
+  - sast-and-audit
+  - policy-gate
+  - build-sbom-scan
+  - sign-and-attest
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  LOCAL_IMAGE: "devsecops-demo:${CI_COMMIT_SHA}"
+
+go_unit_tests:
+  stage: secret-and-lint
+  image: golang:1.23-bookworm
+  script:
+    - cd app
+    - go test -race -v ./...
+
+gitleaks_scan:
+  stage: secret-and-lint
+  image:
+    name: zricethezav/gitleaks:v8.21.2
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - gitleaks detect --source=. --config=.gitleaks.toml --verbose
+
+hadolint_check:
+  stage: secret-and-lint
+  image:
+    name: hadolint/hadolint:v2.12.0-alpine
+    entrypoint: [""]
+  script:
+    - hadolint --config .hadolint.yaml app/Dockerfile
+
+semgrep_sast:
+  stage: sast-and-audit
+  image:
+    name: semgrep/semgrep:1.95.0
+    entrypoint: [""]
+  script:
+    - >
+      semgrep scan
+      --config p/golang
+      --config p/dockerfile
+      --config p/kubernetes
+      --config p/secrets
+      --error
+      .
+
+trivy_fs_audit:
+  stage: sast-and-audit
+  image:
+    name: aquasec/trivy:0.58.1
+    entrypoint: [""]
+  script:
+    - >
+      trivy fs
+      --scanners vuln,misconfig
+      --severity CRITICAL,HIGH
+      --exit-code 1
+      --ignorefile .trivyignore
+      .
+
+conftest_policy_gate:
+  stage: policy-gate
+  image:
+    name: openpolicyagent/conftest:v0.56.0
+    entrypoint: [""]
+  script:
+    - conftest test --policy policies app/Dockerfile k8s/*.yaml
+
+build_sbom_and_image_scan:
+  stage: build-sbom-scan
+  image: docker:27.3.1
+  services:
+    - docker:27.3.1-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
+  before_script:
+    - mkdir -p build
+  script:
+    - >
+      docker build
+      --build-arg VERSION="${CI_COMMIT_REF_SLUG}"
+      --build-arg COMMIT="${CI_COMMIT_SHA}"
+      --build-arg BUILD_DATE="${CI_COMMIT_TIMESTAMP}"
+      -t "${LOCAL_IMAGE}"
+      -f app/Dockerfile
+      app
+    - >
+      docker run --rm
+      -e DOCKER_HOST="${DOCKER_HOST}"
+      -e DOCKER_TLS_VERIFY="${DOCKER_TLS_VERIFY}"
+      -e DOCKER_CERT_PATH="${DOCKER_CERT_PATH}"
+      -v /certs/client:/certs/client:ro
+      -v "${CI_PROJECT_DIR}:/work"
+      anchore/syft:v1.18.1
+      "${LOCAL_IMAGE}" -o cyclonedx-json=/work/build/sbom.cdx.json
+    - >
+      docker run --rm
+      -e DOCKER_HOST="${DOCKER_HOST}"
+      -e DOCKER_TLS_VERIFY="${DOCKER_TLS_VERIFY}"
+      -e DOCKER_CERT_PATH="${DOCKER_CERT_PATH}"
+      -v /certs/client:/certs/client:ro
+      -v "${CI_PROJECT_DIR}:/work"
+      anchore/syft:v1.18.1
+      "${LOCAL_IMAGE}" -o spdx-json=/work/build/sbom.spdx.json
+    - >
+      docker run --rm
+      -e DOCKER_HOST="${DOCKER_HOST}"
+      -e DOCKER_TLS_VERIFY="${DOCKER_TLS_VERIFY}"
+      -e DOCKER_CERT_PATH="${DOCKER_CERT_PATH}"
+      -v /certs/client:/certs/client:ro
+      -v "${CI_PROJECT_DIR}:/work"
+      aquasec/trivy:0.58.1 image
+      --severity CRITICAL,HIGH
+      --exit-code 1
+      --ignorefile /work/.trivyignore
+      "${LOCAL_IMAGE}"
+  artifacts:
+    paths:
+      - build/sbom.cdx.json
+      - build/sbom.spdx.json
+    expire_in: 30 days
+
+sign_and_attest:
+  stage: sign-and-attest
+  image: docker:27.3.1
+  services:
+    - docker:27.3.1-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
+  id_tokens:
+    # Request short-lived OIDC token for keyless Sigstore Fulcio certificate issuance.
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $ENABLE_REGISTRY_PUSH == "true"'
+  script:
+    - echo "${CI_REGISTRY_PASSWORD}" | docker login -u "${CI_REGISTRY_USER}" --password-stdin "${CI_REGISTRY}"
+    - >
+      docker build
+      --build-arg VERSION="${CI_COMMIT_REF_SLUG}"
+      --build-arg COMMIT="${CI_COMMIT_SHA}"
+      --build-arg BUILD_DATE="${CI_COMMIT_TIMESTAMP}"
+      -t "${CI_REGISTRY_IMAGE}:sha-${CI_COMMIT_SHORT_SHA}"
+      -f app/Dockerfile
+      app
+    - docker push "${CI_REGISTRY_IMAGE}:sha-${CI_COMMIT_SHORT_SHA}"
+    - IMAGE_DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "${CI_REGISTRY_IMAGE}:sha-${CI_COMMIT_SHORT_SHA}")"
+    - >
+      docker run --rm
+      -e SIGSTORE_ID_TOKEN="${SIGSTORE_ID_TOKEN}"
+      -e COSIGN_YES=true
+      -v "${HOME}/.docker:/root/.docker:ro"
+      -v "${CI_PROJECT_DIR}:/work"
+      gcr.io/projectsigstore/cosign:v2.4.1
+      sign "${IMAGE_DIGEST_REF}"
+    - >
+      docker run --rm
+      -e SIGSTORE_ID_TOKEN="${SIGSTORE_ID_TOKEN}"
+      -e COSIGN_YES=true
+      -v "${HOME}/.docker:/root/.docker:ro"
+      -v "${CI_PROJECT_DIR}:/work"
+      gcr.io/projectsigstore/cosign:v2.4.1
+      attest --predicate /work/build/sbom.cdx.json --type cyclonedx "${IMAGE_DIGEST_REF}"

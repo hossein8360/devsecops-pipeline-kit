@@ -1,0 +1,2 @@
+# Trivy vulnerability and misconfiguration suppression list.
+# Every entry requires a CVE/rule ID, technical justification, and review date.

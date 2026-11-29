@@ -1,0 +1,11 @@
+title = "devsecops-pipeline-kit gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude generated build artifacts and local verification state"
+paths = [
+  '''^build/''',
+  '''^\.trivycache/''',
+]
