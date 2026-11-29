@@ -3,3 +3,11 @@ build/
 *.pub
 .trivycache/
 *.sarif
+
+# Local IDE & AI Tool Metadata
+.vscode/
+.idea/
+.cursor/
+.antigravity/
+.claude/
+.windsurf/
