@@ -61,11 +61,14 @@ make verify
 
 ## Verification & Proof of Work
 
-Local pipeline verification evidence is stored under `docs/images/`:
+### Secret Scanning & OPA Policy Gate
+![Policy and Scan Verification](docs/images/policy-and-scan.png)
 
-- Policy-as-Code & Static Scan Gate: `docs/images/policy-and-scan.png`
-- SBOM Generation & Trivy Vulnerability Gate: `docs/images/sbom-and-trivy.png`
-- Cosign Signature & Attestation Verification: `docs/images/cosign-verify.png`
+### CycloneDX SBOM & Trivy Vulnerability Scan
+![SBOM and Trivy Scan Verification](docs/images/sbom-and-trivy.png)
+
+### Cosign Image Signing & SBOM Attestation
+![Cosign Signature and Attestation Verification](docs/images/cosign-verify.png)
 
 ## Repository Structure
 
