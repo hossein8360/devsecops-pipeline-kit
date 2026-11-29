@@ -40,14 +40,19 @@ effective_run_as_non_root(c, spec) if {
 
 effective_run_as_user(c, _) := c.securityContext.runAsUser if {
 	has_key(object.get(c, "securityContext", {}), "runAsUser")
-} else := spec.securityContext.runAsUser if {
+}
+
+effective_run_as_user(c, spec) := spec.securityContext.runAsUser if {
 	not has_key(object.get(c, "securityContext", {}), "runAsUser")
 	has_key(object.get(spec, "securityContext", {}), "runAsUser")
 }
 
 effective_seccomp_type(c, _) := c.securityContext.seccompProfile.type if {
 	has_key(object.get(c, "securityContext", {}), "seccompProfile")
-} else := spec.securityContext.seccompProfile.type if {
+}
+
+effective_seccomp_type(c, spec) := spec.securityContext.seccompProfile.type if {
+	not has_key(object.get(c, "securityContext", {}), "seccompProfile")
 	spec.securityContext.seccompProfile.type
 }
 

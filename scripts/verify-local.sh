@@ -179,8 +179,10 @@ stage_sign_local() {
 	echo "    Pushed digest: ${digest_ref}"
 
 	local key_mount root_mount
+	chmod 0777 "${TMP_KEY_DIR}"
+	cp "${ROOT_DIR}/build/sbom.cdx.json" "${TMP_KEY_DIR}/sbom.cdx.json"
+	chmod 0644 "${TMP_KEY_DIR}/sbom.cdx.json"
 	key_mount="$(host_path "${TMP_KEY_DIR}")"
-	root_mount="$(host_path "${ROOT_DIR}")"
 
 	docker run --rm --network host \
 		-e COSIGN_PASSWORD="" \
@@ -200,9 +202,8 @@ stage_sign_local() {
 		-e COSIGN_PASSWORD="" \
 		-e COSIGN_YES="true" \
 		-v "${key_mount}:/keys:ro" \
-		-v "${root_mount}:/work:ro" \
 		"${COSIGN_IMAGE}" \
-		attest --key /keys/cosign.key --predicate /work/build/sbom.cdx.json --type cyclonedx --tlog-upload=false --allow-http-registry --yes "${digest_ref}"
+		attest --key /keys/cosign.key --predicate /keys/sbom.cdx.json --type cyclonedx --tlog-upload=false --allow-http-registry --yes "${digest_ref}"
 
 	echo "    Verifying image signature..."
 	docker run --rm --network host \
@@ -226,7 +227,11 @@ run_verify() {
 	local failed=0
 
 	for s in "${stages[@]}"; do
-		if "stage_${s//-/_}"; then
+		set +e
+		(set -euo pipefail; "stage_${s//-/_}")
+		rc=$?
+		set -e
+		if [[ "${rc}" -eq 0 ]]; then
 			results+=("${s}|PASS")
 		else
 			results+=("${s}|FAIL")
